@@ -103,11 +103,7 @@ public final class Operators<V, E> {
 
         if (attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, null)) return true;
         if (model.directedness() == Directedness.UNDIRECTED) {
-            if (attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, true)) return true;
-            // The preferred alignment can score best and still be refused by a safeguard
-            // (A-Y strong, B-X too weak), while the other one is fine: try it as well.
-            return requireVertexEvidence
-                    && attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, false);
+            return attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, true);
         }
         return false;
     }
@@ -138,11 +134,15 @@ public final class Operators<V, E> {
                     reversed = opposite > direct;
                 }
 
-                boolean merged = reversed
-                        ? tryMergeVertices(candidate, aSource, bTarget)
-                            && tryMergeVertices(candidate, aTarget, bSource)
-                        : tryMergeVertices(candidate, aSource, bSource)
-                            && tryMergeVertices(candidate, aTarget, bTarget);
+                State before = candidate.copy();
+                boolean merged = mergeEndpoints(candidate, aSource, aTarget, bSource, bTarget, reversed);
+                if (!merged && requireVertexEvidence && model.directedness() == Directedness.UNDIRECTED
+                        && forceReversed == null) {
+                    // A safeguard can refuse the better-scoring alignment of this pair while the
+                    // other one is supported. Each pair chooses on its own, so try the other one.
+                    candidate.copyFrom(before);
+                    merged = mergeEndpoints(candidate, aSource, aTarget, bSource, bTarget, !reversed);
+                }
                 if (!merged) return false;
             }
         }
@@ -150,6 +150,13 @@ public final class Operators<V, E> {
         if (!validate(candidate)) return false;
         state.copyFrom(candidate);
         return true;
+    }
+
+    private boolean mergeEndpoints(
+            State state, int aSource, int aTarget, int bSource, int bTarget, boolean reversed) {
+        return reversed
+                ? tryMergeVertices(state, aSource, bTarget) && tryMergeVertices(state, aTarget, bSource)
+                : tryMergeVertices(state, aSource, bSource) && tryMergeVertices(state, aTarget, bTarget);
     }
 
     private double alignmentScore(State state, int first, int second) {

@@ -54,6 +54,26 @@ class OperatorsSafeguardTest {
     }
 
     @Test
+    void eachEdgePairChoosesItsOwnAlignment() {
+        // e1 = X-Y and e2 = P-Q are already one group, aligned reversed (X~Q, Y~P). Joining
+        // e0 = A-B needs the direct alignment against e1 and the reversed one against e2, so no
+        // single alignment forced on the whole group works.
+        List<Graph<String, String>> graphs = List.of(
+                Graph.undirected(Set.of("A", "B"), List.of(new Edge<>("e0", "A", "B"))),
+                Graph.undirected(Set.of("X", "Y"), List.of(new Edge<>("e1", "X", "Y"))),
+                Graph.undirected(Set.of("P", "Q"), List.of(new Edge<>("e2", "P", "Q"))));
+        Map<String, Double> vertices = Map.of("X|Q", 0.9, "Y|P", 0.9, "A|X", 0.9, "B|Y", 0.9);
+        Map<String, Double> edges = Map.of("e0|e1", 0.9, "e0|e2", 0.9, "e1|e2", 0.9);
+        Fixture fixture = new Fixture(graphs, vertices, edges, MergeSafeguards.RECOMMENDED);
+        State state = fixture.singletons();
+        assertTrue(fixture.operators.tryMergeEdges(state, 1, 2));
+
+        assertTrue(fixture.operators.tryMergeEdges(state, 0, 1));
+        assertEquals(state.vertexGroup(fixture.vertex(0, "A")), state.vertexGroup(fixture.vertex(2, "Q")));
+        assertTrue(fixture.operators.validate(state));
+    }
+
+    @Test
     void aSupportedSubgroupSurvivesWhenTheFirstMemberHasNoLink() {
         List<Graph<String, String>> graphs = List.of(
                 Graph.directed(Set.of("A"), List.of()),
