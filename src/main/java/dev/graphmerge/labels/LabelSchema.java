@@ -63,24 +63,62 @@ public final class LabelSchema {
     public Similarity compare(Labels first, Labels second) {
         Objects.requireNonNull(first, "first");
         Objects.requireNonNull(second, "second");
+        Set<String> keys = keys(first, second);
+        // Validate every value first, so an error never hides behind a missing key or behind a
+        // contradiction found earlier, and the outcome does not depend on the declaration order.
+        for (String key : keys) validate(key, first.get(key).orElse(null), second.get(key).orElse(null));
+
         double weighted = 0.0;
         double weights = 0.0;
-        for (String key : keys(first, second)) {
+        boolean contradiction = false;
+        for (String key : keys) {
             LabelValue a = first.get(key).orElse(null);
             LabelValue b = second.get(key).orElse(null);
             if (a == null || b == null) continue;
-            Rule rule = rules.get(key);
-            if (rule == null) {
-                if (fallbackText == null || !(a instanceof Text) || !(b instanceof Text)) continue;
-                rule = new Rule(Text.class, fallbackText, null, null, 1.0);
-            }
-            OptionalDouble score = score(key, rule, a, b);
+            Rule rule = ruleFor(key, a, b);
+            if (rule == null) continue;
+            OptionalDouble score = score(rule, a, b);
             if (score.isEmpty()) continue;
-            if (score.getAsDouble() == 0.0) return Similarity.known(0.0);
+            if (score.getAsDouble() == 0.0) contradiction = true;
             weighted += rule.weight() * score.getAsDouble();
             weights += rule.weight();
         }
+        if (contradiction) return Similarity.known(0.0);
         return weights == 0.0 ? Similarity.unknown() : Similarity.known(Math.min(1.0, weighted / weights));
+    }
+
+    private Rule ruleFor(String key, LabelValue a, LabelValue b) {
+        Rule rule = rules.get(key);
+        if (rule != null) return rule;
+        if (fallbackText == null || !(a instanceof Text) || !(b instanceof Text)) return null;
+        return new Rule(Text.class, fallbackText, null, null, 1.0);
+    }
+
+    private void validate(String key, LabelValue a, LabelValue b) {
+        Rule rule = rules.get(key);
+        if (rule == null) return;
+        for (LabelValue value : new LabelValue[] {a, b}) {
+            if (value == null) continue;
+            requireType(key, rule, value);
+            if (options.contains(LabelOption.STRICT_INPUT) && hasNaN(value)) {
+                throw new IllegalArgumentException("NaN under label key '" + key + "'");
+            }
+        }
+        if (options.contains(LabelOption.STRICT_INPUT) && rule.array() == ArrayMatch.COSINE
+                && a != null && b != null && length(a) != length(b)) {
+            throw new IllegalArgumentException("Label key '" + key + "': arrays of length "
+                    + length(a) + " and " + length(b) + " cannot be compared by cosine");
+        }
+    }
+
+    private static int length(LabelValue value) {
+        return switch (value) {
+            case IntArray array -> array.length();
+            case RealArray array -> array.length();
+            case Text text -> 1;
+            case IntValue integer -> 1;
+            case RealValue real -> 1;
+        };
     }
 
     private Set<String> keys(Labels first, Labels second) {
@@ -91,15 +129,9 @@ public final class LabelSchema {
         return keys;
     }
 
-    private OptionalDouble score(String key, Rule rule, LabelValue a, LabelValue b) {
-        requireType(key, rule, a);
-        requireType(key, rule, b);
-        if (hasNaN(a) || hasNaN(b)) {
-            if (options.contains(LabelOption.STRICT_INPUT)) {
-                throw new IllegalArgumentException("NaN under label key '" + key + "'");
-            }
-            return OptionalDouble.empty();
-        }
+    /** Scores one key; empty means unknown. Values were validated by {@link #validate}. */
+    private OptionalDouble score(Rule rule, LabelValue a, LabelValue b) {
+        if (hasNaN(a) || hasNaN(b)) return OptionalDouble.empty();
         if (options.contains(LabelOption.BLANK_IS_UNKNOWN) && (a.isBlank() || b.isBlank())) {
             return OptionalDouble.empty();
         }
@@ -107,10 +139,10 @@ public final class LabelSchema {
             case Text text -> text(rule.text(), text.value(), ((Text) b).value());
             case IntValue value -> OptionalDouble.of(value.value() == ((IntValue) b).value() ? 1.0 : 0.0);
             case RealValue value -> OptionalDouble.of(rule.tolerance().score(value.value(), ((RealValue) b).value()));
-            case IntArray array -> array(key, rule.array(),
+            case IntArray array -> array(rule.array(),
                     array.stream().asDoubleStream().toArray(),
                     ((IntArray) b).stream().asDoubleStream().toArray());
-            case RealArray array -> array(key, rule.array(), array.toArray(), ((RealArray) b).toArray());
+            case RealArray array -> array(rule.array(), array.toArray(), ((RealArray) b).toArray());
         };
     }
 
@@ -134,9 +166,10 @@ public final class LabelSchema {
     private static OptionalDouble text(TextMatch match, String first, String second) {
         String a = normalize(first);
         String b = normalize(second);
+        // Before the equality test: two empty texts are equal, but an empty fragment is no reading.
+        if (match == TextMatch.PREFIX && (a.isEmpty() || b.isEmpty())) return OptionalDouble.empty();
         if (a.equals(b)) return OptionalDouble.of(1.0);
         if (match == TextMatch.EXACT) return OptionalDouble.of(0.0);
-        if (a.isEmpty() || b.isEmpty()) return OptionalDouble.empty();
         String shorter = a.length() <= b.length() ? a : b;
         String longer = a.length() <= b.length() ? b : a;
         if (!longer.startsWith(shorter)) return OptionalDouble.of(0.0);
@@ -148,7 +181,7 @@ public final class LabelSchema {
         return text.strip().toLowerCase(java.util.Locale.ROOT);
     }
 
-    private OptionalDouble array(String key, ArrayMatch match, double[] a, double[] b) {
+    private static OptionalDouble array(ArrayMatch match, double[] a, double[] b) {
         return switch (match) {
             case EXACT -> OptionalDouble.of(Arrays.equals(a, b) ? 1.0 : 0.0);
             case JACCARD -> {
@@ -163,25 +196,31 @@ public final class LabelSchema {
                 yield OptionalDouble.of((double) first.size() / union.size());
             }
             case COSINE -> {
-                if (a.length != b.length) {
-                    if (options.contains(LabelOption.STRICT_INPUT)) {
-                        throw new IllegalArgumentException("Label key '" + key + "': arrays of length "
-                                + a.length + " and " + b.length + " cannot be compared by cosine");
-                    }
-                    yield OptionalDouble.empty();
-                }
+                if (a.length != b.length) yield OptionalDouble.empty();
+                // Each vector is divided by its largest absolute component first, so the squares
+                // neither overflow ([1e200]) nor underflow ([1e-200]); the cosine does not change.
+                double scaleA = maxAbs(a);
+                double scaleB = maxAbs(b);
+                if (scaleA == 0.0 || scaleB == 0.0) yield OptionalDouble.empty();
                 double dot = 0.0;
                 double normA = 0.0;
                 double normB = 0.0;
                 for (int i = 0; i < a.length; i++) {
-                    dot += a[i] * b[i];
-                    normA += a[i] * a[i];
-                    normB += b[i] * b[i];
+                    double x = a[i] / scaleA;
+                    double y = b[i] / scaleB;
+                    dot += x * y;
+                    normA += x * x;
+                    normB += y * y;
                 }
-                if (normA == 0.0 || normB == 0.0) yield OptionalDouble.empty();
-                yield OptionalDouble.of(Math.max(0.0, Math.min(1.0, dot / Math.sqrt(normA * normB))));
+                yield OptionalDouble.of(Math.max(0.0, Math.min(1.0, dot / (Math.sqrt(normA) * Math.sqrt(normB)))));
             }
         };
+    }
+
+    private static double maxAbs(double[] values) {
+        double max = 0.0;
+        for (double value : values) max = Math.max(max, Math.abs(value));
+        return max;
     }
 
     private record Rule(
@@ -235,8 +274,14 @@ public final class LabelSchema {
         }
 
         public LabelSchema build() {
+            // Weights are divided by the largest one, so sums of weights stay small even when
+            // each weight is huge (two weights of Double.MAX_VALUE would add up to infinity).
+            double max = rules.values().stream().mapToDouble(Rule::weight).max().orElse(1.0);
+            Map<String, Rule> scaled = new LinkedHashMap<>();
+            rules.forEach((key, rule) -> scaled.put(key, new Rule(
+                    rule.type(), rule.text(), rule.tolerance(), rule.array(), rule.weight() / max)));
             return new LabelSchema(
-                    Collections.unmodifiableMap(new LinkedHashMap<>(rules)),
+                    Collections.unmodifiableMap(scaled),
                     fallbackText,
                     Collections.unmodifiableSet(EnumSet.copyOf(options)));
         }

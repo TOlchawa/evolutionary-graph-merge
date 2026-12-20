@@ -139,6 +139,59 @@ class LabelSchemaTest {
         assertEquals(2, result.bestPlan().vertexGroups().size(), "a and b merge, the blank c stays alone");
     }
 
+    @Test
+    void hugeWeightsDoNotOverflow() {
+        LabelSchema schema = LabelSchema.builder()
+                .text("a", TextMatch.EXACT, Double.MAX_VALUE)
+                .text("b", TextMatch.EXACT, Double.MAX_VALUE)
+                .build();
+        Labels labels = Labels.builder().text("a", "x").text("b", "y").build();
+        assertEquals(1.0, known(schema.compare(labels, labels)));
+    }
+
+    @Test
+    void validationDoesNotDependOnKeyOrderOrMissingPairs() {
+        LabelSchema strict = LabelSchema.builder()
+                .integer("floor")
+                .real("width", Tolerance.absolute(0.1))
+                .options(LabelOption.STRICT_INPUT)
+                .build();
+        // A contradiction on "floor" must not hide the NaN declared later.
+        Labels a = Labels.builder().integer("floor", 1).real("width", Double.NaN).build();
+        Labels b = Labels.builder().integer("floor", 2).real("width", 1.0).build();
+        assertThrows(IllegalArgumentException.class, () -> strict.compare(a, b));
+
+        // A wrong type must not hide behind a key the other side lacks.
+        Labels wrongType = Labels.builder().text("width", "wide").build();
+        assertThrows(IllegalArgumentException.class, () -> SCHEMA.compare(wrongType, Labels.empty()));
+    }
+
+    @Test
+    void strictInputRejectsCosineLengthMismatchEvenWithAnEmptyArray() {
+        LabelSchema strict = LabelSchema.builder().realArray("embedding", ArrayMatch.COSINE)
+                .options(LabelOption.BLANK_IS_UNKNOWN, LabelOption.STRICT_INPUT).build();
+        Labels empty = Labels.builder().reals("embedding").build();
+        Labels one = Labels.builder().reals("embedding", 1.0).build();
+        assertThrows(IllegalArgumentException.class, () -> strict.compare(empty, one));
+    }
+
+    @Test
+    void twoEmptyFragmentsAreNotAMatchEvenWithBlankValuesAllowed() {
+        LabelSchema permissive = LabelSchema.builder().text("name", TextMatch.PREFIX).options().build();
+        assertFalse(permissive.compare(name(""), name(" ")).isKnown());
+        LabelSchema exact = LabelSchema.builder().text("name", TextMatch.EXACT).options().build();
+        assertEquals(1.0, known(exact.compare(name(""), name(" "))), "EXACT stays permissive by choice");
+    }
+
+    @Test
+    void cosineHandlesHugeAndTinyVectors() {
+        for (double scale : new double[] {1e200, 1e-200}) {
+            Labels a = Labels.builder().reals("embedding", scale, 0).build();
+            Labels b = Labels.builder().reals("embedding", scale, 0).build();
+            assertEquals(1.0, known(SCHEMA.compare(a, b)), 1e-12, "scale " + scale);
+        }
+    }
+
     private static Labels name(String value) {
         return Labels.builder().text("name", value).build();
     }

@@ -37,7 +37,7 @@ class LabelPropertiesTest {
         LabelSchema permissive = LabelSchema.builder().text("name", TextMatch.PREFIX).options().build();
         Similarity result = permissive.compare(
                 Labels.builder().text("name", text).build(), Labels.builder().text("name", empty).build());
-        assertFalse(result.isKnown() && result.knownValue() > 0.0 && !text.isBlank(), "got " + result);
+        assertFalse(result.isKnown() && result.knownValue() > 0.0, "got " + result);
     }
 
     @Property
