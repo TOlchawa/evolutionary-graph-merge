@@ -107,15 +107,18 @@ public final class EvolutionaryGraphMerger<V, E> {
         if (!operators.validate(best.state())) {
             throw new IllegalStateException("Internal error: evolutionary operators produced an inconsistent state");
         }
+        // The report looks up similarities too, so it runs before the statistics snapshot.
+        OptionalInt unsupported = config.has(MergeSafeguard.REPORT_UNSUPPORTED_GROUPS)
+                ? OptionalInt.of(operators.unsupportedVertexGroups(best.state()))
+                : OptionalInt.empty();
+        SimilarityStatistics statistics = similarities.statistics();
         return new EvolutionResult<>(
                 decoder.decode(best.state()),
                 best.fitness(),
                 generationsRun,
                 fitnessEvaluations,
-                similarities.statistics(),
-                config.has(MergeSafeguard.REPORT_UNSUPPORTED_GROUPS)
-                        ? OptionalInt.of(operators.unsupportedVertexGroups(best.state()))
-                        : OptionalInt.empty());
+                statistics,
+                unsupported);
     }
 
     public static <V, E> EvolutionResult<V, E> mergeGraphs(

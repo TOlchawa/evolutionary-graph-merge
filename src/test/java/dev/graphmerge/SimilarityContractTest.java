@@ -78,6 +78,18 @@ class SimilarityContractTest {
     }
 
     @Test
+    void theStatisticsIncludeTheLookupsOfTheReport() {
+        SimilarityFunction<VertexRef<String>> strong = (a, b) -> Similarity.known(0.9);
+        EvolutionResult<String, String> silent = merge(TWO, strong, SimilarityFunction.unknown(), MergeSafeguards.NONE);
+        EvolutionResult<String, String> reported = merge(TWO, strong, SimilarityFunction.unknown(),
+                Set.of(MergeSafeguard.REPORT_UNSUPPORTED_GROUPS));
+
+        assertEquals(OptionalInt.of(0), reported.unsupportedVertexGroups());
+        assertTrue(reported.similarityStatistics().cacheHits() > silent.similarityStatistics().cacheHits(),
+                "the report's lookups are counted");
+    }
+
+    @Test
     void theEarlierResultConstructorReportsNothing() {
         EvolutionResult<String, String> result = merge(TWO, (a, b) -> Similarity.unknown(),
                 SimilarityFunction.unknown(), MergeSafeguards.NONE);
