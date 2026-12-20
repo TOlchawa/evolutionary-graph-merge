@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 
 /**
@@ -27,11 +28,14 @@ import java.util.function.Function;
 public final class LabelSchema {
     private final Map<String, Rule> rules;
     private final TextMatch fallbackText;
+    private final double fallbackWeight;
     private final Set<LabelOption> options;
 
-    private LabelSchema(Map<String, Rule> rules, TextMatch fallbackText, Set<LabelOption> options) {
+    private LabelSchema(
+            Map<String, Rule> rules, TextMatch fallbackText, double fallbackWeight, Set<LabelOption> options) {
         this.rules = rules;
         this.fallbackText = fallbackText;
+        this.fallbackWeight = fallbackWeight;
         this.options = options;
     }
 
@@ -91,7 +95,7 @@ public final class LabelSchema {
         Rule rule = rules.get(key);
         if (rule != null) return rule;
         if (fallbackText == null || !(a instanceof Text) || !(b instanceof Text)) return null;
-        return new Rule(Text.class, fallbackText, null, null, 1.0);
+        return new Rule(Text.class, fallbackText, null, null, fallbackWeight);
     }
 
     private void validate(String key, LabelValue a, LabelValue b) {
@@ -122,8 +126,10 @@ public final class LabelSchema {
     }
 
     private Set<String> keys(Labels first, Labels second) {
-        if (fallbackText == null) return rules.keySet();
-        Set<String> keys = new HashSet<>(first.keys());
+        // Sorted, so validation and its error messages never depend on hash order.
+        Set<String> keys = new TreeSet<>(rules.keySet());
+        if (fallbackText == null) return keys;
+        keys.addAll(first.keys());
         keys.addAll(second.keys());
         keys.addAll(rules.keySet());
         return keys;
@@ -276,13 +282,17 @@ public final class LabelSchema {
         public LabelSchema build() {
             // Weights are divided by the largest one, so sums of weights stay small even when
             // each weight is huge (two weights of Double.MAX_VALUE would add up to infinity).
-            double max = rules.values().stream().mapToDouble(Rule::weight).max().orElse(1.0);
+            // Undeclared keys under fallbackText weigh 1.0, so 1.0 takes part in the maximum: with
+            // a declared weight of 10 a fallback key must weigh 0.1, not 1.
+            double declared = rules.values().stream().mapToDouble(Rule::weight).max().orElse(1.0);
+            double max = fallbackText != null ? Math.max(declared, 1.0) : declared;
             Map<String, Rule> scaled = new LinkedHashMap<>();
             rules.forEach((key, rule) -> scaled.put(key, new Rule(
                     rule.type(), rule.text(), rule.tolerance(), rule.array(), rule.weight() / max)));
             return new LabelSchema(
                     Collections.unmodifiableMap(scaled),
                     fallbackText,
+                    1.0 / max,
                     Collections.unmodifiableSet(EnumSet.copyOf(options)));
         }
 

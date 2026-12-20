@@ -192,6 +192,25 @@ class LabelSchemaTest {
         }
     }
 
+    @Test
+    void fallbackKeysAreRescaledWithTheDeclaredWeights() {
+        LabelSchema schema = LabelSchema.builder()
+                .text("name", TextMatch.PREFIX, 10.0)
+                .fallbackText(TextMatch.EXACT)
+                .build();
+        Labels a = Labels.builder().text("name", "Sygnalizator").text("colour", "red").build();
+        Labels b = Labels.builder().text("name", "Sygn").text("colour", "red").build();
+        double prefix = 0.5 + 0.5 * 4 / 12;
+        assertEquals((10 * prefix + 1 * 1.0) / 11, known(schema.compare(a, b)), 1e-12);
+    }
+
+    @Test
+    void infiniteValuesAreRejected() {
+        assertThrows(IllegalArgumentException.class, () -> new RealValue(Double.POSITIVE_INFINITY));
+        assertThrows(IllegalArgumentException.class, () -> new RealArray(1.0, Double.NEGATIVE_INFINITY));
+        assertTrue(new RealValue(Double.NaN).isBlank(), "NaN stays allowed as no data");
+    }
+
     private static Labels name(String value) {
         return Labels.builder().text("name", value).build();
     }

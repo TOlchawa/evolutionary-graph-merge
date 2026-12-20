@@ -10,7 +10,8 @@ import java.util.stream.DoubleStream;
  * <p>{@code Arrays.equals(double[])} compares the bits of each number, so {@code 0.0} and
  * {@code -0.0} would differ while NaN would equal NaN; the opposite of {@code ==}. The constructor
  * therefore stores {@code -0.0} as {@code 0.0}. An array that is empty or holds a NaN is blank:
- * it carries no usable data.</p>
+ * it carries no usable data. Infinite values are rejected: they would turn the
+ * cosine into NaN.</p>
  */
 public final class RealArray implements LabelValue {
     private final double[] values;
@@ -18,6 +19,9 @@ public final class RealArray implements LabelValue {
     public RealArray(double... values) {
         double[] copy = Objects.requireNonNull(values, "values").clone();
         for (int i = 0; i < copy.length; i++) {
+            if (Double.isInfinite(copy[i])) {
+                throw new IllegalArgumentException("A label value must be finite or NaN: " + copy[i]);
+            }
             if (copy[i] == 0.0) copy[i] = 0.0;
         }
         this.values = copy;
