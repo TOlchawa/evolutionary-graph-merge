@@ -54,7 +54,8 @@ public final class Operators<V, E> {
                 requireVertexEvidence || requireEdgeEvidence);
     }
 
-    private static boolean mergeAll(
+    /** Package-private for tests. Without anyPair this is exactly one pass, as before safeguards. */
+    static boolean mergeAll(
             List<Integer> members, BiPredicate<Integer, Integer> merge, IntUnaryOperator group, boolean anyPair) {
         if (members.size() < 2) return true;
         int anchor = members.getFirst();
@@ -64,7 +65,10 @@ public final class Operators<V, E> {
             for (int member : members) {
                 if (group.applyAsInt(member) != group.applyAsInt(anchor) && merge.test(anchor, member)) progress = true;
             }
-            if (progress || !anyPair) continue;
+            // Without safeguards stop after one pass: a retry could change the result, e.g. an
+            // undirected alignment that failed may succeed once a later member moved endpoints.
+            if (!anyPair) break;
+            if (progress) continue;
             for (int i = 0; i < members.size() && !progress; i++) {
                 for (int j = i + 1; j < members.size() && !progress; j++) {
                     int a = members.get(i);
@@ -103,11 +107,7 @@ public final class Operators<V, E> {
 
         if (attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, null)) return true;
         if (model.directedness() == Directedness.UNDIRECTED) {
-            if (attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, true)) return true;
-            // The preferred alignment can score best and still be refused by a safeguard
-            // (A-Y strong, B-X too weak), while the other one is fine: try it as well.
-            return requireVertexEvidence
-                    && attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, false);
+            return attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, true);
         }
         return false;
     }
@@ -138,11 +138,17 @@ public final class Operators<V, E> {
                     reversed = opposite > direct;
                 }
 
-                boolean merged = reversed
-                        ? tryMergeVertices(candidate, aSource, bTarget)
-                            && tryMergeVertices(candidate, aTarget, bSource)
-                        : tryMergeVertices(candidate, aSource, bSource)
-                            && tryMergeVertices(candidate, aTarget, bTarget);
+                boolean canRetry = requireVertexEvidence && model.directedness() == Directedness.UNDIRECTED
+                        && forceReversed == null;
+                // Snapshot only when the fallback can run: a full copy per edge pair is not free.
+                State before = canRetry ? candidate.copy() : null;
+                boolean merged = mergeEndpoints(candidate, aSource, aTarget, bSource, bTarget, reversed);
+                if (!merged && canRetry) {
+                    // A safeguard can refuse the better-scoring alignment of this pair while the
+                    // other one is supported. Each pair chooses on its own, so try the other one.
+                    candidate.copyFrom(before);
+                    merged = mergeEndpoints(candidate, aSource, aTarget, bSource, bTarget, !reversed);
+                }
                 if (!merged) return false;
             }
         }
@@ -150,6 +156,13 @@ public final class Operators<V, E> {
         if (!validate(candidate)) return false;
         state.copyFrom(candidate);
         return true;
+    }
+
+    private boolean mergeEndpoints(
+            State state, int aSource, int aTarget, int bSource, int bTarget, boolean reversed) {
+        return reversed
+                ? tryMergeVertices(state, aSource, bTarget) && tryMergeVertices(state, aTarget, bSource)
+                : tryMergeVertices(state, aSource, bSource) && tryMergeVertices(state, aTarget, bTarget);
     }
 
     private double alignmentScore(State state, int first, int second) {
