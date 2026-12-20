@@ -13,6 +13,8 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BiPredicate;
+import java.util.function.IntUnaryOperator;
 
 /** Consistency-preserving genotype operations. */
 public final class Operators<V, E> {
@@ -35,43 +37,46 @@ public final class Operators<V, E> {
     }
 
     /**
-     * Merges every listed vertex into the group of the first one. With REQUIRE_VERTEX_EVIDENCE a
-     * vertex may only join once a vertex it has strong evidence with is in the group, so the
-     * members are retried until no further one can join. Returns whether all of them joined.
+     * Merges every listed vertex into one group. Without safeguards this is the earlier behaviour:
+     * each vertex is offered to the group of the first one. With a safeguard a vertex may only be
+     * able to join through another member (A~B~C where A and C are unknown), so the members are
+     * retried while that helps, and when the first one's group stops growing, pairs among the
+     * remaining members are tried too. That keeps supported subgroups whatever the member order.
+     * Returns whether all of them ended up in one group.
      */
     public boolean tryMergeAllVertices(State state, List<Integer> vertices) {
-        if (vertices.size() < 2) return true;
-        List<Integer> pending = new ArrayList<>(vertices.subList(1, vertices.size()));
-        int anchor = vertices.getFirst();
-        boolean progress = true;
-        while (!pending.isEmpty() && progress) {
-            progress = false;
-            for (int i = 0; i < pending.size(); i++) {
-                if (tryMergeVertices(state, anchor, pending.get(i))) {
-                    pending.remove(i--);
-                    progress = true;
-                }
-            }
-        }
-        return pending.isEmpty();
+        return mergeAll(vertices, (a, b) -> tryMergeVertices(state, a, b), state::vertexGroup, requireVertexEvidence);
     }
 
     /** Like {@link #tryMergeAllVertices}, for edges. */
     public boolean tryMergeAllEdges(State state, List<Integer> edges) {
-        if (edges.size() < 2) return true;
-        List<Integer> pending = new ArrayList<>(edges.subList(1, edges.size()));
-        int anchor = edges.getFirst();
+        return mergeAll(edges, (a, b) -> tryMergeEdges(state, a, b), state::edgeGroup,
+                requireVertexEvidence || requireEdgeEvidence);
+    }
+
+    private static boolean mergeAll(
+            List<Integer> members, BiPredicate<Integer, Integer> merge, IntUnaryOperator group, boolean anyPair) {
+        if (members.size() < 2) return true;
+        int anchor = members.getFirst();
         boolean progress = true;
-        while (!pending.isEmpty() && progress) {
+        while (progress) {
             progress = false;
-            for (int i = 0; i < pending.size(); i++) {
-                if (tryMergeEdges(state, anchor, pending.get(i))) {
-                    pending.remove(i--);
-                    progress = true;
+            for (int member : members) {
+                if (group.applyAsInt(member) != group.applyAsInt(anchor) && merge.test(anchor, member)) progress = true;
+            }
+            if (progress || !anyPair) continue;
+            for (int i = 0; i < members.size() && !progress; i++) {
+                for (int j = i + 1; j < members.size() && !progress; j++) {
+                    int a = members.get(i);
+                    int b = members.get(j);
+                    if (group.applyAsInt(a) != group.applyAsInt(b) && merge.test(a, b)) progress = true;
                 }
             }
         }
-        return pending.isEmpty();
+        for (int member : members) {
+            if (group.applyAsInt(member) != group.applyAsInt(anchor)) return false;
+        }
+        return true;
     }
 
     public boolean tryMergeVertices(State state, int first, int second) {
@@ -96,9 +101,13 @@ public final class Operators<V, E> {
         List<Integer> secondMembers = edgeGroupMembers(state, secondGroup);
         if (!edgesCanCombine(firstMembers, secondMembers)) return false;
 
-        if (attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, false)) return true;
+        if (attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, null)) return true;
         if (model.directedness() == Directedness.UNDIRECTED) {
-            return attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, true);
+            if (attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, true)) return true;
+            // The preferred alignment can score best and still be refused by a safeguard
+            // (A-Y strong, B-X too weak), while the other one is fine: try it as well.
+            return requireVertexEvidence
+                    && attemptEdgeMerge(state, firstMembers, secondMembers, secondGroup, false);
         }
         return false;
     }
@@ -108,7 +117,7 @@ public final class Operators<V, E> {
             List<Integer> firstMembers,
             List<Integer> secondMembers,
             int targetGroup,
-            boolean forceReversed) {
+            Boolean forceReversed) {
         State candidate = state.copy();
         for (int first : firstMembers) {
             for (int second : secondMembers) {
@@ -119,8 +128,9 @@ public final class Operators<V, E> {
                 int bSource = model.vertexIndex(b.graphIndex(), b.edge().source());
                 int bTarget = model.vertexIndex(b.graphIndex(), b.edge().target());
 
-                boolean reversed = forceReversed;
-                if (model.directedness() == Directedness.UNDIRECTED && !forceReversed) {
+                // null: choose the alignment per pair by evidence; true/false: force it.
+                boolean reversed = Boolean.TRUE.equals(forceReversed);
+                if (model.directedness() == Directedness.UNDIRECTED && forceReversed == null) {
                     double direct = alignmentScore(candidate, aSource, bSource)
                             + alignmentScore(candidate, aTarget, bTarget);
                     double opposite = alignmentScore(candidate, aSource, bTarget)
