@@ -162,7 +162,11 @@ public final class ContinuousGraphMerger<V, E> implements AutoCloseable {
                 new Fitness(0.0, 0.0, 0.0, 0.0, 0.0),
                 0,
                 0,
-                new SimilarityStatistics(0, 0, 0, 0));
+                new SimilarityStatistics(0, 0, 0, 0),
+                // No merges at all, so none without evidence.
+                cycleConfig.has(MergeSafeguard.REPORT_UNSUPPORTED_GROUPS)
+                        ? java.util.OptionalInt.of(0)
+                        : java.util.OptionalInt.empty());
     }
 
     private void reportFailure(RuntimeException failure) {

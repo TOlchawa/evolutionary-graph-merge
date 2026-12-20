@@ -23,8 +23,16 @@ public final class Similarities<V, E> {
             Model<V, E> model,
             SimilarityFunction<VertexRef<V>> vertexFunction,
             SimilarityFunction<EdgeRef<V, E>> edgeFunction) {
-        vertexCache = new Cache<>(Objects.requireNonNull(vertexFunction, "vertexFunction"));
-        edgeCache = new Cache<>(Objects.requireNonNull(edgeFunction, "edgeFunction"));
+        this(model, vertexFunction, edgeFunction, false);
+    }
+
+    public Similarities(
+            Model<V, E> model,
+            SimilarityFunction<VertexRef<V>> vertexFunction,
+            SimilarityFunction<EdgeRef<V, E>> edgeFunction,
+            boolean checkSymmetry) {
+        vertexCache = new Cache<>(Objects.requireNonNull(vertexFunction, "vertexFunction"), checkSymmetry);
+        edgeCache = new Cache<>(Objects.requireNonNull(edgeFunction, "edgeFunction"), checkSymmetry);
 
         for (int first = 0; first < model.vertexCount(); first++) {
             for (int second = first + 1; second < model.vertexCount(); second++) {
@@ -77,8 +85,26 @@ public final class Similarities<V, E> {
         private long knownResults;
         private long unknownResults;
 
-        private Cache(SimilarityFunction<T> function) {
+        private final boolean checkSymmetry;
+
+        private Cache(SimilarityFunction<T> function, boolean checkSymmetry) {
             this.function = function;
+            this.checkSymmetry = checkSymmetry;
+        }
+
+        private Similarity call(T first, T second) {
+            Similarity result = function.similarity(first, second);
+            functionCalls++;
+            if (result == null) {
+                throw new NullPointerException("SimilarityFunction must not return null; use Similarity.unknown()."
+                        + " It returned null for " + first + " and " + second);
+            }
+            return result;
+        }
+
+        private static boolean same(Similarity a, Similarity b) {
+            if (a.isKnown() != b.isKnown()) return false;
+            return !a.isKnown() || Math.abs(a.knownValue() - b.knownValue()) <= 1.0e-12;
         }
 
         private Similarity get(T first, T second) {
@@ -88,10 +114,14 @@ public final class Similarities<V, E> {
                 cacheHits++;
                 return cached;
             }
-            Similarity result = Objects.requireNonNull(
-                    function.similarity(first, second),
-                    "SimilarityFunction must not return null; use Similarity.unknown()");
-            functionCalls++;
+            Similarity result = call(first, second);
+            if (checkSymmetry) {
+                Similarity swapped = call(second, first);
+                if (!same(result, swapped)) {
+                    throw new IllegalStateException("SimilarityFunction is not symmetric: " + first + " vs " + second
+                            + " gives " + result + ", swapped gives " + swapped);
+                }
+            }
             if (result.isKnown()) knownResults++; else unknownResults++;
             values.put(key, result);
             return result;
