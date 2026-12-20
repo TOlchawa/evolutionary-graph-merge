@@ -54,7 +54,8 @@ public final class Operators<V, E> {
                 requireVertexEvidence || requireEdgeEvidence);
     }
 
-    private static boolean mergeAll(
+    /** Package-private for tests. Without anyPair this is exactly one pass, as before safeguards. */
+    static boolean mergeAll(
             List<Integer> members, BiPredicate<Integer, Integer> merge, IntUnaryOperator group, boolean anyPair) {
         if (members.size() < 2) return true;
         int anchor = members.getFirst();
@@ -64,7 +65,10 @@ public final class Operators<V, E> {
             for (int member : members) {
                 if (group.applyAsInt(member) != group.applyAsInt(anchor) && merge.test(anchor, member)) progress = true;
             }
-            if (progress || !anyPair) continue;
+            // Without safeguards stop after one pass: a retry could change the result, e.g. an
+            // undirected alignment that failed may succeed once a later member moved endpoints.
+            if (!anyPair) break;
+            if (progress) continue;
             for (int i = 0; i < members.size() && !progress; i++) {
                 for (int j = i + 1; j < members.size() && !progress; j++) {
                     int a = members.get(i);
@@ -134,10 +138,12 @@ public final class Operators<V, E> {
                     reversed = opposite > direct;
                 }
 
-                State before = candidate.copy();
+                boolean canRetry = requireVertexEvidence && model.directedness() == Directedness.UNDIRECTED
+                        && forceReversed == null;
+                // Snapshot only when the fallback can run: a full copy per edge pair is not free.
+                State before = canRetry ? candidate.copy() : null;
                 boolean merged = mergeEndpoints(candidate, aSource, aTarget, bSource, bTarget, reversed);
-                if (!merged && requireVertexEvidence && model.directedness() == Directedness.UNDIRECTED
-                        && forceReversed == null) {
+                if (!merged && canRetry) {
                     // A safeguard can refuse the better-scoring alignment of this pair while the
                     // other one is supported. Each pair chooses on its own, so try the other one.
                     candidate.copyFrom(before);

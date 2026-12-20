@@ -102,6 +102,24 @@ class OperatorsSafeguardTest {
     }
 
     @Test
+    void withoutSafeguardsAFailedMemberIsNotRetried() {
+        // Member 1 fails on its first try and would succeed on a second one. Without a safeguard
+        // the earlier behaviour is one pass, so it stays out; with one it is retried.
+        for (boolean anyPair : new boolean[] {false, true}) {
+            int[] groups = {0, 1, 2};
+            int[] attempts = new int[3];
+            boolean all = Operators.mergeAll(List.of(0, 1, 2), (a, b) -> {
+                if (b == 1 && attempts[1]++ == 0) return false;
+                groups[b] = groups[a];
+                return true;
+            }, i -> groups[i], anyPair);
+
+            assertEquals(anyPair, all, "anyPair " + anyPair);
+            assertEquals(anyPair ? 2 : 1, attempts[1], "anyPair " + anyPair);
+        }
+    }
+
+    @Test
     void detachingTheBridgeSplitsTheRestOfTheGroup() {
         List<Graph<String, String>> graphs = List.of(
                 Graph.directed(Set.of("A"), List.of()),
