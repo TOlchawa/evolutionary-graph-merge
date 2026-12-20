@@ -80,6 +80,33 @@ class LabelPropertiesTest {
                         .text("name", name).real("width", width).reals("embedding").ints("tags").build());
     }
 
+    @Property(tries = 2000)
+    void aCosineVetoesExactlyWhenTheExactDotProductIsNotPositive(
+            @ForAll("smallInts") int[] a, @ForAll("smallInts") int[] b) {
+        // Small integers make orthogonal pairs common; tenths have no exact binary form, so the
+        // double products are rounded, which is where a rounded sum picks the wrong sign.
+        int n = Math.min(a.length, b.length);
+        double[] x = new double[n];
+        double[] y = new double[n];
+        java.math.BigDecimal exact = java.math.BigDecimal.ZERO;
+        for (int i = 0; i < n; i++) {
+            x[i] = a[i] * 0.1;
+            y[i] = b[i] * 0.3;
+            exact = exact.add(new java.math.BigDecimal(x[i]).multiply(new java.math.BigDecimal(y[i])));
+        }
+        Similarity score = COSINE.compare(
+                Labels.builder().reals("v", x).build(), Labels.builder().reals("v", y).build());
+        if (!score.isKnown()) return; // a zero vector is no reading
+        assertEquals(exact.signum() <= 0, score.knownValue() == 0.0, exact.toPlainString());
+    }
+
+    @Provide
+    Arbitrary<int[]> smallInts() {
+        return Arbitraries.integers().between(-3, 3).array(int[].class).ofMinSize(1).ofMaxSize(8);
+    }
+
+    private static final LabelSchema COSINE = LabelSchema.builder().realArray("v", ArrayMatch.COSINE).build();
+
     private static String describe(Similarity similarity) {
         return similarity.isKnown() ? String.format(Locale.ROOT, "%.12f", similarity.knownValue()) : "unknown";
     }

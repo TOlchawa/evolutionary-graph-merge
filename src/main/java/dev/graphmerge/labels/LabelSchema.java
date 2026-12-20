@@ -218,24 +218,36 @@ public final class LabelSchema {
                 double scaleA = maxAbs(a);
                 double scaleB = maxAbs(b);
                 if (scaleA == 0.0 || scaleB == 0.0) yield OptionalDouble.empty();
-                // The sign of the dot product decides between contradiction (0) and evidence, so it
-                // is computed exactly: every double converts to BigDecimal without loss. Rounded
-                // sums get it wrong both ways ([1, 2, 3]·[1, -2, 1] is 0 but sums to 1.8e-17;
-                // [1e9, 1e9+1]·[1e9, -1e9+1] is 1 but sums to 0). The norms are sums of squares,
-                // which cannot cancel, so doubles are accurate enough for them.
-                java.math.BigDecimal exact = java.math.BigDecimal.ZERO;
+                // The sign of the dot product decides between contradiction (0) and evidence, and
+                // rounding gets it wrong both ways ([1, 2, 3]·[1, -2, 1] is 0 but sums to 1.8e-17;
+                // [1e9, 1e9+1]·[1e9, -1e9+1] is 1 but sums to 0). A double sum of n products is off
+                // by at most about n·2^-53·Σ|xy| (plus underflow), so when it is clearly farther from
+                // zero than that bound the sign is certain. Only near zero is it recomputed exactly
+                // (every double converts to BigDecimal without loss), which keeps long embeddings cheap.
+                double dot = 0.0;
+                double magnitude = 0.0;
                 double normA = 0.0;
                 double normB = 0.0;
                 for (int i = 0; i < a.length; i++) {
-                    exact = exact.add(new java.math.BigDecimal(a[i]).multiply(new java.math.BigDecimal(b[i])));
                     double x = a[i] / scaleA;
                     double y = b[i] / scaleB;
+                    dot += x * y;
+                    magnitude += Math.abs(x * y);
                     normA += x * x;
                     normB += y * y;
                 }
-                if (exact.signum() <= 0) yield OptionalDouble.of(0.0);
-                double dot = exact.divide(new java.math.BigDecimal(scaleA).multiply(new java.math.BigDecimal(scaleB)),
-                        java.math.MathContext.DECIMAL64).doubleValue();
+                double errorBound = 4.0 * (a.length + 1) * (Math.ulp(1.0) * magnitude + Double.MIN_NORMAL);
+                if (Math.abs(dot) <= errorBound) {
+                    java.math.BigDecimal exact = java.math.BigDecimal.ZERO;
+                    for (int i = 0; i < a.length; i++) {
+                        exact = exact.add(new java.math.BigDecimal(a[i]).multiply(new java.math.BigDecimal(b[i])));
+                    }
+                    if (exact.signum() <= 0) yield OptionalDouble.of(0.0);
+                    dot = exact.divide(new java.math.BigDecimal(scaleA).multiply(new java.math.BigDecimal(scaleB)),
+                            java.math.MathContext.DECIMAL64).doubleValue();
+                } else if (dot < 0.0) {
+                    yield OptionalDouble.of(0.0);
+                }
                 double cosine = dot / (Math.sqrt(normA) * Math.sqrt(normB));
                 // A positive dot product stays positive evidence, however small.
                 yield OptionalDouble.of(Math.min(1.0, Math.max(Double.MIN_VALUE, cosine)));
