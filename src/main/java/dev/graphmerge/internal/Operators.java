@@ -286,6 +286,16 @@ public final class Operators<V, E> {
         return true;
     }
 
+    /** Merged vertex groups that are not connected through strong evidence pairs. */
+    public int unsupportedVertexGroups(State state) {
+        int count = 0;
+        for (int group : distinctVertexGroups(state)) {
+            List<Integer> members = vertexGroupMembers(state, group);
+            if (members.size() > 1 && !connectedByEvidence(members)) count++;
+        }
+        return count;
+    }
+
     public boolean validate(State state) {
         for (int group : distinctVertexGroups(state)) {
             List<Integer> members = vertexGroupMembers(state, group);

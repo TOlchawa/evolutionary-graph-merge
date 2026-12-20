@@ -16,5 +16,19 @@ public enum MergeSafeguard {
     REQUIRE_VERTEX_EVIDENCE,
 
     /** Every pair of edges in a merged edge group must have a known similarity (none unknown). */
-    REQUIRE_EDGE_EVIDENCE
+    REQUIRE_EDGE_EVIDENCE,
+
+    /**
+     * Checks the symmetry the {@link SimilarityFunction} contract requires: the first time a pair
+     * is compared, the function is also called with the arguments swapped, and a different answer
+     * throws {@link IllegalStateException} naming the pair. Doubles the user-function calls.
+     */
+    CHECK_SYMMETRY,
+
+    /**
+     * Blocks nothing; {@link EvolutionResult#unsupportedVertexGroups()} reports how many merged
+     * vertex groups are not connected through strong evidence. Use it to measure what
+     * {@link #REQUIRE_VERTEX_EVIDENCE} would change before you enable it.
+     */
+    REPORT_UNSUPPORTED_GROUPS
 }

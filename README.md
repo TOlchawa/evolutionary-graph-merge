@@ -173,8 +173,12 @@ EvolutionConfig config = EvolutionConfig.builder()
 | --- | --- |
 | `REQUIRE_VERTEX_EVIDENCE` | Każda scalona grupa wierzchołków jest spójna w grafie „mocnych dowodów”: par ze znanym p > `minLinkEvidence`. Wystarczy łańcuch A~B, B~C (para A–C może być nieznana), ale żaden wierzchołek nie dołączy bez własnego mocnego powiązania. |
 | `REQUIRE_EDGE_EVIDENCE` | W scalonej grupie krawędzi żadna para nie ma podobieństwa „nieznane”. |
+| `CHECK_SYMMETRY` | Przy pierwszym porównaniu pary funkcja jest wołana też z zamienionymi argumentami; inna odpowiedź to `IllegalStateException` z nazwą pary. Podwaja liczbę wywołań funkcji, więc najlepiej w testach. |
+| `REPORT_UNSUPPORTED_GROUPS` | Niczego nie blokuje: `EvolutionResult.unsupportedVertexGroups()` mówi, ile scalonych grup wierzchołków nie ma spójnego dowodu. Pozwala zmierzyć, co zmieni `REQUIRE_VERTEX_EVIDENCE`, zanim ją włączysz. |
 
-Gotowe zestawy: `MergeSafeguards.NONE` (domyślny), `RECOMMENDED` i `STRICT` (wszystkie flagi).
+Gotowe zestawy: `MergeSafeguards.NONE` (domyślny), `RECOMMENDED` (`REQUIRE_VERTEX_EVIDENCE` i
+`REPORT_UNSUPPORTED_GROUPS`) i `STRICT` (wszystkie flagi). Funkcja podobieństwa, która zwróci
+`null`, zawsze daje wyjątek z nazwą pary; zwracaj `Similarity.unknown()`.
 Reguły są niezmiennikiem planu, więc obowiązują przy każdej operacji: przy mutacjach, krzyżowaniu
 i przy `improve(previousPlan)`. Scalenie z poprzedniego planu, które nie ma dowodu, zostaje rozbite.
 
@@ -200,8 +204,12 @@ EvolutionConfig config = EvolutionConfig.builder()
 | --- | --- |
 | `REQUIRE_VERTEX_EVIDENCE` | Każda scalona grupa wierzchołków jest spójna w grafie „mocnych dowodów”: par ze znanym p > `minLinkEvidence`. Wystarczy łańcuch A~B, B~C (para A–C może być nieznana), ale żaden wierzchołek nie dołączy bez własnego mocnego powiązania. |
 | `REQUIRE_EDGE_EVIDENCE` | W scalonej grupie krawędzi żadna para nie ma podobieństwa „nieznane”. |
+| `CHECK_SYMMETRY` | Przy pierwszym porównaniu pary funkcja jest wołana też z zamienionymi argumentami; inna odpowiedź to `IllegalStateException` z nazwą pary. Podwaja liczbę wywołań funkcji, więc najlepiej w testach. |
+| `REPORT_UNSUPPORTED_GROUPS` | Niczego nie blokuje: `EvolutionResult.unsupportedVertexGroups()` mówi, ile scalonych grup wierzchołków nie ma spójnego dowodu. Pozwala zmierzyć, co zmieni `REQUIRE_VERTEX_EVIDENCE`, zanim ją włączysz. |
 
-Gotowe zestawy: `MergeSafeguards.NONE` (domyślny), `RECOMMENDED` i `STRICT` (wszystkie flagi).
+Gotowe zestawy: `MergeSafeguards.NONE` (domyślny), `RECOMMENDED` (`REQUIRE_VERTEX_EVIDENCE` i
+`REPORT_UNSUPPORTED_GROUPS`) i `STRICT` (wszystkie flagi). Funkcja podobieństwa, która zwróci
+`null`, zawsze daje wyjątek z nazwą pary; zwracaj `Similarity.unknown()`.
 Reguły są niezmiennikiem planu, więc obowiązują przy każdej operacji: przy mutacjach, krzyżowaniu
 i przy `improve(previousPlan)`. Scalenie z poprzedniego planu, które nie ma dowodu, zostaje rozbite.
 
