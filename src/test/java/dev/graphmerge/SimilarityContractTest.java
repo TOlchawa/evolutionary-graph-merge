@@ -33,6 +33,21 @@ class SimilarityContractTest {
     }
 
     @Test
+    void checkSymmetryAlsoGuardsTheEdgeFunction() {
+        List<Graph<String, String>> graphs = List.of(
+                Graph.directed(Set.of("A", "B"), List.of(new Edge<>("e1", "A", "B"))),
+                Graph.directed(Set.of("X", "Y"), List.of(new Edge<>("e2", "X", "Y"))));
+        SimilarityFunction<VertexRef<String>> symmetric = (a, b) -> Similarity.known(0.9);
+        SimilarityFunction<EdgeRef<String, String>> asymmetric =
+                (a, b) -> Similarity.known(a.graphIndex() < b.graphIndex() ? 0.9 : 0.4);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> merge(
+                graphs, symmetric, asymmetric, Set.of(MergeSafeguard.CHECK_SYMMETRY)));
+        assertTrue(error.getMessage().contains("not symmetric"), error.getMessage());
+        assertDoesNotThrow(() -> merge(graphs, symmetric, asymmetric, MergeSafeguards.NONE));
+    }
+
+    @Test
     void checkSymmetryAlsoCatchesKnownVersusUnknown() {
         SimilarityFunction<VertexRef<String>> halfKnown =
                 (a, b) -> a.graphIndex() < b.graphIndex() ? Similarity.known(0.9) : Similarity.unknown();

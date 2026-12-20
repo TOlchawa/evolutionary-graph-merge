@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -168,6 +169,33 @@ class ContinuousGraphMergerTest {
         assertEquals(1, updates.size());
         assertEquals(2, updates.getFirst().cycle());
         assertEquals(errors.getFirst(), merger.lastError().orElseThrow());
+    }
+
+    @Test
+    void trivialCyclesReportZeroUnsupportedGroupsOnlyWhenAsked() {
+        for (List<Graph<String, String>> graphs : List.of(List.<Graph<String, String>>of(), List.of(FIRST))) {
+            assertEquals(OptionalInt.of(0), oneCycle(graphs, EvolutionConfig.builder()
+                    .randomSeed(7).safeguards(MergeSafeguard.REPORT_UNSUPPORTED_GROUPS).build())
+                    .result().unsupportedVertexGroups(), graphs.size() + " graphs, flag on");
+            assertEquals(OptionalInt.empty(), oneCycle(graphs, cycleConfig())
+                    .result().unsupportedVertexGroups(), graphs.size() + " graphs, flag off");
+        }
+    }
+
+    private static ContinuousMergeUpdate<String, String> oneCycle(
+            List<Graph<String, String>> graphs, EvolutionConfig config) {
+        AtomicReference<ContinuousMergeUpdate<String, String>> update = new AtomicReference<>();
+        AtomicReference<ContinuousGraphMerger<String, String>> reference = new AtomicReference<>();
+        ContinuousGraphMerger<String, String> merger = new ContinuousGraphMerger<>(
+                () -> snapshot(1, graphs, 0.0),
+                u -> {
+                    update.set(u);
+                    reference.get().stop();
+                },
+                config);
+        reference.set(merger);
+        merger.run();
+        return update.get();
     }
 
     private static GraphMergeSnapshot<String, String> snapshot(
