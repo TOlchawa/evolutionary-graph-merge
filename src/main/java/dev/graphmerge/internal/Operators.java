@@ -2,10 +2,14 @@ package dev.graphmerge.internal;
 
 import dev.graphmerge.Directedness;
 import dev.graphmerge.EdgeRef;
+import dev.graphmerge.EvolutionConfig;
+import dev.graphmerge.MergeSafeguard;
 import dev.graphmerge.Similarity;
 import dev.graphmerge.VertexRef;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -14,10 +18,60 @@ import java.util.Set;
 public final class Operators<V, E> {
     private final Model<V, E> model;
     private final Similarities<V, E> similarities;
+    private final boolean requireVertexEvidence;
+    private final boolean requireEdgeEvidence;
+    private final double minLinkEvidence;
 
     public Operators(Model<V, E> model, Similarities<V, E> similarities) {
+        this(model, similarities, EvolutionConfig.defaults());
+    }
+
+    public Operators(Model<V, E> model, Similarities<V, E> similarities, EvolutionConfig config) {
         this.model = model;
         this.similarities = similarities;
+        this.requireVertexEvidence = config.has(MergeSafeguard.REQUIRE_VERTEX_EVIDENCE);
+        this.requireEdgeEvidence = config.has(MergeSafeguard.REQUIRE_EDGE_EVIDENCE);
+        this.minLinkEvidence = config.minLinkEvidence();
+    }
+
+    /**
+     * Merges every listed vertex into the group of the first one. With REQUIRE_VERTEX_EVIDENCE a
+     * vertex may only join once a vertex it has strong evidence with is in the group, so the
+     * members are retried until no further one can join. Returns whether all of them joined.
+     */
+    public boolean tryMergeAllVertices(State state, List<Integer> vertices) {
+        if (vertices.size() < 2) return true;
+        List<Integer> pending = new ArrayList<>(vertices.subList(1, vertices.size()));
+        int anchor = vertices.getFirst();
+        boolean progress = true;
+        while (!pending.isEmpty() && progress) {
+            progress = false;
+            for (int i = 0; i < pending.size(); i++) {
+                if (tryMergeVertices(state, anchor, pending.get(i))) {
+                    pending.remove(i--);
+                    progress = true;
+                }
+            }
+        }
+        return pending.isEmpty();
+    }
+
+    /** Like {@link #tryMergeAllVertices}, for edges. */
+    public boolean tryMergeAllEdges(State state, List<Integer> edges) {
+        if (edges.size() < 2) return true;
+        List<Integer> pending = new ArrayList<>(edges.subList(1, edges.size()));
+        int anchor = edges.getFirst();
+        boolean progress = true;
+        while (!pending.isEmpty() && progress) {
+            progress = false;
+            for (int i = 0; i < pending.size(); i++) {
+                if (tryMergeEdges(state, anchor, pending.get(i))) {
+                    pending.remove(i--);
+                    progress = true;
+                }
+            }
+        }
+        return pending.isEmpty();
     }
 
     public boolean tryMergeVertices(State state, int first, int second) {
@@ -103,13 +157,48 @@ public final class Operators<V, E> {
         for (int vertex : combined) {
             if (!graphIndexes.add(model.vertex(vertex).graphIndex())) return false;
         }
+        boolean linked = false;
         for (int a : first) {
             for (int b : second) {
                 Similarity similarity = similarities.vertex(model, a, b);
                 if (similarity.isKnown() && similarity.knownValue() == 0.0) return false;
+                if (isStrongLink(similarity)) linked = true;
             }
         }
-        return true;
+        // Both groups are already connected, so one strong link keeps the union connected.
+        return !requireVertexEvidence || linked;
+    }
+
+    private boolean isStrongLink(Similarity similarity) {
+        return similarity.isKnown() && similarity.knownValue() > minLinkEvidence;
+    }
+
+    /** Whether the members are connected through strong evidence pairs (breadth-first search). */
+    private boolean connectedByEvidence(List<Integer> members) {
+        return evidenceComponents(members).size() == 1;
+    }
+
+    private List<List<Integer>> evidenceComponents(List<Integer> members) {
+        List<List<Integer>> components = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        for (int start : members) {
+            if (!seen.add(start)) continue;
+            List<Integer> component = new ArrayList<>();
+            Deque<Integer> queue = new ArrayDeque<>();
+            queue.add(start);
+            while (!queue.isEmpty()) {
+                int current = queue.poll();
+                component.add(current);
+                for (int other : members) {
+                    if (!seen.contains(other) && isStrongLink(similarities.vertex(model, current, other))) {
+                        seen.add(other);
+                        queue.add(other);
+                    }
+                }
+            }
+            components.add(component);
+        }
+        return components;
     }
 
     private boolean edgesCanCombine(List<Integer> first, List<Integer> second) {
@@ -123,13 +212,23 @@ public final class Operators<V, E> {
             for (int b : second) {
                 Similarity similarity = similarities.edge(model, a, b);
                 if (similarity.isKnown() && similarity.knownValue() == 0.0) return false;
+                if (requireEdgeEvidence && !similarity.isKnown()) return false;
             }
         }
         return true;
     }
 
     public void detachVertex(State state, int vertex) {
+        int formerGroup = state.vertexGroup(vertex);
         state.setVertexGroup(vertex, state.nextVertexGroup());
+        if (requireVertexEvidence) {
+            // The removed vertex may have been the only bridge (A~B~C without B): split the rest.
+            List<List<Integer>> components = evidenceComponents(vertexGroupMembers(state, formerGroup));
+            for (int i = 1; i < components.size(); i++) {
+                int group = state.nextVertexGroup();
+                for (int member : components.get(i)) state.setVertexGroup(member, group);
+            }
+        }
         splitInconsistentEdgeGroups(state);
     }
 
@@ -177,6 +276,7 @@ public final class Operators<V, E> {
                     if (similarity.isKnown() && similarity.knownValue() == 0.0) return false;
                 }
             }
+            if (requireVertexEvidence && members.size() > 1 && !connectedByEvidence(members)) return false;
         }
         for (int group : distinctEdgeGroups(state)) {
             List<Integer> members = edgeGroupMembers(state, group);
@@ -188,6 +288,7 @@ public final class Operators<V, E> {
                 for (int j = i + 1; j < members.size(); j++) {
                     Similarity similarity = similarities.edge(model, members.get(i), members.get(j));
                     if (similarity.isKnown() && similarity.knownValue() == 0.0) return false;
+                    if (requireEdgeEvidence && !similarity.isKnown()) return false;
                 }
             }
             if (!edgeGroupConsistent(state, members)) return false;
