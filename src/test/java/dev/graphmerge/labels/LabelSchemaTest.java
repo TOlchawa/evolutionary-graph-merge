@@ -211,6 +211,20 @@ class LabelSchemaTest {
         assertTrue(new RealValue(Double.NaN).isBlank(), "NaN stays allowed as no data");
     }
 
+    @Test
+    void aTinyWeightSurvivesAHugeWeightOfAnAbsentKey() {
+        LabelSchema schema = LabelSchema.builder()
+                .text("name", TextMatch.EXACT, 1e-200)
+                .text("unused", TextMatch.EXACT, 1e200)
+                .build();
+        assertEquals(1.0, known(schema.compare(name("x"), name("x"))));
+    }
+
+    @Test
+    void theToleranceBoundaryScoresHalfEvenForTheSmallestTolerance() {
+        assertEquals(0.5, Tolerance.absolute(Double.MIN_VALUE).score(0.0, Double.MIN_VALUE));
+    }
+
     private static Labels name(String value) {
         return Labels.builder().text("name", value).build();
     }

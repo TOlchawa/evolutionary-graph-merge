@@ -4,7 +4,9 @@ import dev.graphmerge.Similarity;
 import dev.graphmerge.SimilarityFunction;
 import dev.graphmerge.VertexRef;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -28,14 +30,12 @@ import java.util.function.Function;
 public final class LabelSchema {
     private final Map<String, Rule> rules;
     private final TextMatch fallbackText;
-    private final double fallbackWeight;
     private final Set<LabelOption> options;
 
     private LabelSchema(
-            Map<String, Rule> rules, TextMatch fallbackText, double fallbackWeight, Set<LabelOption> options) {
+            Map<String, Rule> rules, TextMatch fallbackText, Set<LabelOption> options) {
         this.rules = rules;
         this.fallbackText = fallbackText;
-        this.fallbackWeight = fallbackWeight;
         this.options = options;
     }
 
@@ -72,9 +72,12 @@ public final class LabelSchema {
         // contradiction found earlier, and the outcome does not depend on the declaration order.
         for (String key : keys) validate(key, first.get(key).orElse(null), second.get(key).orElse(null));
 
-        double weighted = 0.0;
-        double weights = 0.0;
+        // Collect the contributing keys first, then divide their weights by the largest of them.
+        // Sums of huge weights cannot overflow, and a tiny weight is never rounded to zero by a
+        // huge weight of a key that does not take part in this comparison.
+        List<double[]> contributions = new ArrayList<>();
         boolean contradiction = false;
+        double maxWeight = 0.0;
         for (String key : keys) {
             LabelValue a = first.get(key).orElse(null);
             LabelValue b = second.get(key).orElse(null);
@@ -84,18 +87,26 @@ public final class LabelSchema {
             OptionalDouble score = score(rule, a, b);
             if (score.isEmpty()) continue;
             if (score.getAsDouble() == 0.0) contradiction = true;
-            weighted += rule.weight() * score.getAsDouble();
-            weights += rule.weight();
+            contributions.add(new double[] {rule.weight(), score.getAsDouble()});
+            maxWeight = Math.max(maxWeight, rule.weight());
         }
         if (contradiction) return Similarity.known(0.0);
-        return weights == 0.0 ? Similarity.unknown() : Similarity.known(Math.min(1.0, weighted / weights));
+        if (contributions.isEmpty()) return Similarity.unknown();
+        double weighted = 0.0;
+        double weights = 0.0;
+        for (double[] contribution : contributions) {
+            double weight = contribution[0] / maxWeight;
+            weighted += weight * contribution[1];
+            weights += weight;
+        }
+        return Similarity.known(Math.min(1.0, weighted / weights));
     }
 
     private Rule ruleFor(String key, LabelValue a, LabelValue b) {
         Rule rule = rules.get(key);
         if (rule != null) return rule;
         if (fallbackText == null || !(a instanceof Text) || !(b instanceof Text)) return null;
-        return new Rule(Text.class, fallbackText, null, null, fallbackWeight);
+        return new Rule(Text.class, fallbackText, null, null, 1.0);
     }
 
     private void validate(String key, LabelValue a, LabelValue b) {
@@ -280,19 +291,9 @@ public final class LabelSchema {
         }
 
         public LabelSchema build() {
-            // Weights are divided by the largest one, so sums of weights stay small even when
-            // each weight is huge (two weights of Double.MAX_VALUE would add up to infinity).
-            // Undeclared keys under fallbackText weigh 1.0, so 1.0 takes part in the maximum: with
-            // a declared weight of 10 a fallback key must weigh 0.1, not 1.
-            double declared = rules.values().stream().mapToDouble(Rule::weight).max().orElse(1.0);
-            double max = fallbackText != null ? Math.max(declared, 1.0) : declared;
-            Map<String, Rule> scaled = new LinkedHashMap<>();
-            rules.forEach((key, rule) -> scaled.put(key, new Rule(
-                    rule.type(), rule.text(), rule.tolerance(), rule.array(), rule.weight() / max)));
             return new LabelSchema(
-                    Collections.unmodifiableMap(scaled),
+                    Collections.unmodifiableMap(new LinkedHashMap<>(rules)),
                     fallbackText,
-                    1.0 / max,
                     Collections.unmodifiableSet(EnumSet.copyOf(options)));
         }
 

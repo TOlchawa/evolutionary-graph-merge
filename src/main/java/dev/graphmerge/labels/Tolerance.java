@@ -17,6 +17,7 @@ public record Tolerance(double absolute) {
 
     double score(double first, double second) {
         double distance = Math.abs(first - second);
-        return distance > absolute ? 0.0 : 1.0 - 0.5 * distance / absolute;
+        // Divide first: 0.5 * distance can underflow to 0 when the tolerance is tiny.
+        return distance > absolute ? 0.0 : 1.0 - 0.5 * (distance / absolute);
     }
 }
