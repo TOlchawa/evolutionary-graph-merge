@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.Random;
 
 /**
@@ -40,8 +41,9 @@ public final class EvolutionaryGraphMerger<V, E> {
             EvolutionConfig config) {
         this.model = new Model<>(Objects.requireNonNull(graphs, "graphs"));
         this.config = Objects.requireNonNull(config, "config");
-        this.similarities = new Similarities<>(model, vertexSimilarity, edgeSimilarity);
-        this.operators = new Operators<>(model, similarities);
+        this.similarities = new Similarities<>(model, vertexSimilarity, edgeSimilarity,
+                this.config.has(MergeSafeguard.CHECK_SYMMETRY));
+        this.operators = new Operators<>(model, similarities, this.config);
         this.evaluator = new FitnessEvaluator<>(model, similarities, config);
         this.decoder = new PlanDecoder<>(model);
         this.random = new Random(config.randomSeed());
@@ -105,12 +107,18 @@ public final class EvolutionaryGraphMerger<V, E> {
         if (!operators.validate(best.state())) {
             throw new IllegalStateException("Internal error: evolutionary operators produced an inconsistent state");
         }
+        // The report looks up similarities too, so it runs before the statistics snapshot.
+        OptionalInt unsupported = config.has(MergeSafeguard.REPORT_UNSUPPORTED_GROUPS)
+                ? OptionalInt.of(operators.unsupportedVertexGroups(best.state()))
+                : OptionalInt.empty();
+        SimilarityStatistics statistics = similarities.statistics();
         return new EvolutionResult<>(
                 decoder.decode(best.state()),
                 best.fitness(),
                 generationsRun,
                 fitnessEvaluations,
-                similarities.statistics());
+                statistics,
+                unsupported);
     }
 
     public static <V, E> EvolutionResult<V, E> mergeGraphs(
@@ -209,14 +217,7 @@ public final class EvolutionaryGraphMerger<V, E> {
         for (List<Integer> group : vertexGroups) {
             if (!random.nextBoolean()) continue;
             State backup = child.copy();
-            boolean success = true;
-            for (int i = 1; i < group.size(); i++) {
-                if (!operators.tryMergeVertices(child, group.getFirst(), group.get(i))) {
-                    success = false;
-                    break;
-                }
-            }
-            if (!success) child.copyFrom(backup);
+            if (!operators.tryMergeAllVertices(child, group)) child.copyFrom(backup);
         }
 
         List<List<Integer>> edgeGroups = nonTrivialEdgeGroups(second);
@@ -224,14 +225,7 @@ public final class EvolutionaryGraphMerger<V, E> {
         for (List<Integer> group : edgeGroups) {
             if (!random.nextBoolean()) continue;
             State backup = child.copy();
-            boolean success = true;
-            for (int i = 1; i < group.size(); i++) {
-                if (!operators.tryMergeEdges(child, group.getFirst(), group.get(i))) {
-                    success = false;
-                    break;
-                }
-            }
-            if (!success) child.copyFrom(backup);
+            if (!operators.tryMergeAllEdges(child, group)) child.copyFrom(backup);
         }
         return child;
     }
