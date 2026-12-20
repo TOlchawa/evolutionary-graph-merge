@@ -181,21 +181,19 @@ public final class LabelSchema {
     }
 
     private static OptionalDouble text(TextMatch match, String first, String second) {
-        String a = normalize(first);
-        String b = normalize(second);
+        // strip() removes Unicode whitespace, the same set isBlank() ignores.
+        String a = first.strip();
+        String b = second.strip();
         // Before the equality test: two empty texts are equal, but an empty fragment is no reading.
         if (match == TextMatch.PREFIX && (a.isEmpty() || b.isEmpty())) return OptionalDouble.empty();
-        if (a.equals(b)) return OptionalDouble.of(1.0);
+        // Case is ignored character by character. Lowercasing the whole string is context-sensitive
+        // ("ΟΣ" becomes "ος" with a final sigma, but "ΟΣΑ" becomes "οσα"), which would break prefixes.
+        if (a.equalsIgnoreCase(b)) return OptionalDouble.of(1.0);
         if (match == TextMatch.EXACT) return OptionalDouble.of(0.0);
         String shorter = a.length() <= b.length() ? a : b;
         String longer = a.length() <= b.length() ? b : a;
-        if (!longer.startsWith(shorter)) return OptionalDouble.of(0.0);
+        if (!longer.regionMatches(true, 0, shorter, 0, shorter.length())) return OptionalDouble.of(0.0);
         return OptionalDouble.of(0.5 + 0.5 * shorter.length() / longer.length());
-    }
-
-    /** strip() removes Unicode whitespace, the same set isBlank() ignores. */
-    private static String normalize(String text) {
-        return text.strip().toLowerCase(java.util.Locale.ROOT);
     }
 
     private static OptionalDouble array(ArrayMatch match, double[] a, double[] b) {
@@ -219,16 +217,23 @@ public final class LabelSchema {
                 double scaleA = maxAbs(a);
                 double scaleB = maxAbs(b);
                 if (scaleA == 0.0 || scaleB == 0.0) yield OptionalDouble.empty();
+                // Compensated (Neumaier) summation of the dot product: for [1, 1e-8, -1] and
+                // [1, 1e-8, 1] a naive sum gives 1 + 1e-16 - 1 = 0, a false veto.
                 double dot = 0.0;
+                double lost = 0.0;
                 double normA = 0.0;
                 double normB = 0.0;
                 for (int i = 0; i < a.length; i++) {
                     double x = a[i] / scaleA;
                     double y = b[i] / scaleB;
-                    dot += x * y;
+                    double term = x * y;
+                    double sum = dot + term;
+                    lost += Math.abs(dot) >= Math.abs(term) ? (dot - sum) + term : (term - sum) + dot;
+                    dot = sum;
                     normA += x * x;
                     normB += y * y;
                 }
+                dot += lost;
                 yield OptionalDouble.of(Math.max(0.0, Math.min(1.0, dot / (Math.sqrt(normA) * Math.sqrt(normB)))));
             }
         };

@@ -225,6 +225,22 @@ class LabelSchemaTest {
         assertEquals(0.5, Tolerance.absolute(Double.MIN_VALUE).score(0.0, Double.MIN_VALUE));
     }
 
+    @Test
+    void caseIsIgnoredPerCharacterSoAGreekPrefixStillMatches() {
+        // Whole-string lowercasing gives "ος" (final sigma) and "οσα", which no longer share a prefix.
+        assertEquals(0.5 + 0.5 * 2 / 3, known(SCHEMA.compare(name("ΟΣ"), name("ΟΣΑ"))), 1e-12);
+        assertEquals(1.0, known(SCHEMA.compare(name("ΟΣ"), name("οσ"))));
+        assertEquals(0.0, known(SCHEMA.compare(name("ΟΣ"), name("ΟΛΑ"))));
+    }
+
+    @Test
+    void aTinyPositiveCosineIsNotLostToRounding() {
+        Labels a = Labels.builder().reals("embedding", 1, 1e-8, -1).build();
+        Labels b = Labels.builder().reals("embedding", 1, 1e-8, 1).build();
+        double score = known(SCHEMA.compare(a, b));
+        assertTrue(score > 0.0, "naive summation gives exactly 0, a false veto: " + score);
+    }
+
     private static Labels name(String value) {
         return Labels.builder().text("name", value).build();
     }
