@@ -4,3 +4,6 @@ target/
 .classpath
 .project
 .settings/
+
+# jqwik stores failing samples here between runs
+.jqwik-database

@@ -154,6 +154,39 @@ Parametry algorytmu i fitness ustawisz przez `EvolutionConfig.builder()` (m.in. 
 `edgeMergeCost`, `initialThresholds`). `randomSeed` ustala ziarno generatora losowego, co ułatwia
 odtwarzanie przebiegów.
 
+## Gotowe etykiety: pakiet `dev.graphmerge.labels`
+
+Biblioteka nie zagląda do wierzchołków: to Twoja funkcja podobieństwa decyduje, co porównać.
+Gdy wierzchołki mają etykiety, możesz użyć gotowego modelu zamiast pisać porównania od zera.
+Każdy klucz ma swój typ: `Text`, `IntValue`, `RealValue`, `IntArray` albo `RealArray`.
+Domyślnie wszystko jest tekstem.
+
+```java
+Labels labels = Labels.ofStrings(Map.of("name", "Sygnalizator"));       // domyślnie String -> String
+Labels rich = Labels.builder()
+        .text("name", "Sygn").real("width", 0.42).reals("embedding", 0.1, 0.9).ints("tags", 3, 7)
+        .build();
+
+LabelSchema schema = LabelSchema.builder()
+        .text("name", TextMatch.PREFIX)            // fragment etykiety = dowód pośredni
+        .real("width", Tolerance.absolute(0.1))
+        .realArray("embedding", ArrayMatch.COSINE)
+        .intArray("tags", ArrayMatch.JACCARD)
+        .build();                                  // LabelSchema.defaults(): każdy klucz to tekst, EXACT
+
+SimilarityFunction<VertexRef<Box>> vertices = schema.vertices(Box::labels);
+```
+
+- Pusta wartość (pusty lub biały tekst, pusta tablica, `NaN`) oznacza „brak danych” i daje
+  „nieznane”, nigdy dopasowanie (`LabelOption.BLANK_IS_UNKNOWN`, domyślnie włączona). Pusty
+  fragment przy `PREFIX` nie pasuje nigdy, bo pusty napis jest prefiksem każdego napisu.
+- `LabelOption.STRICT_INPUT` zamienia błędne dane (`NaN`, tablice różnej długości przy `COSINE`)
+  w wyjątek zamiast „nieznane”.
+- Wynik 0 na którymkolwiek kluczu to sprzeczność. Pozostałe klucze dają średnią ważoną.
+- Tablice są porównywane po wartościach, a nie po referencji. `new IntArray(1, 2).equals(new IntArray(1, 2))`
+  daje `true`, a tablica jest kopiowana przy tworzeniu i nigdy nie wychodzi na zewnątrz. Dzięki temu
+  etykieta może bezpiecznie być kluczem w `HashMap`.
+
 ## Kiedy `improve(previousPlan)`
 
 `mergeGraphs` zaczyna ewolucję od zera. Gdy grafy **zmieniły się tylko trochę** (robot dopisał

@@ -1,0 +1,153 @@
+package dev.graphmerge.labels;
+
+import dev.graphmerge.EvolutionConfig;
+import dev.graphmerge.EvolutionResult;
+import dev.graphmerge.EvolutionaryGraphMerger;
+import dev.graphmerge.Graph;
+import dev.graphmerge.Similarity;
+import dev.graphmerge.SimilarityFunction;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class LabelSchemaTest {
+    private static final LabelSchema SCHEMA = LabelSchema.builder()
+            .text("name", TextMatch.PREFIX)
+            .real("width", Tolerance.absolute(0.1))
+            .realArray("embedding", ArrayMatch.COSINE)
+            .intArray("tags", ArrayMatch.JACCARD)
+            .integer("floor")
+            .build();
+
+    @Test
+    void defaultsCompareEveryKeyAsExactText() {
+        LabelSchema schema = LabelSchema.defaults();
+        Labels a = Labels.ofStrings(Map.of("name", "Robot-7", "colour", "red"));
+        Labels b = Labels.ofStrings(Map.of("name", " robot-7 ", "colour", "red"));
+        Labels c = Labels.ofStrings(Map.of("name", "robot-8"));
+
+        assertEquals(1.0, schema.compare(a, b).knownValue());
+        assertEquals(0.0, schema.compare(a, c).knownValue());
+        assertEquals(Set.of(LabelOption.BLANK_IS_UNKNOWN), schema.options());
+    }
+
+    @Test
+    void aPrefixIsIntermediateEvidence() {
+        double score = known(SCHEMA.compare(name("Sygnalizator"), name("Sygn")));
+        assertEquals(0.5 + 0.5 * 4 / 12, score, 1e-12);
+        assertEquals(0.0, known(SCHEMA.compare(name("Sygnalizator"), name("Zas"))));
+    }
+
+    @Test
+    void anEmptyFragmentNeverMatchesEvenWithBlankValuesAllowed() {
+        LabelSchema permissive = LabelSchema.builder().text("name", TextMatch.PREFIX).options().build();
+        assertFalse(permissive.compare(name("Sygnalizator"), name("")).isKnown());
+        assertFalse(SCHEMA.compare(name("Sygnalizator"), name(" \t")).isKnown());
+    }
+
+    @Test
+    void realValuesUseTheTolerance() {
+        assertEquals(1.0, known(SCHEMA.compare(width(1.0), width(1.0))));
+        assertEquals(0.75, known(SCHEMA.compare(width(1.0), width(1.05))), 1e-9);
+        assertEquals(0.0, known(SCHEMA.compare(width(1.0), width(1.5))));
+    }
+
+    @Test
+    void arraysAreComparedByCosineAndJaccard() {
+        Labels a = Labels.builder().reals("embedding", 1, 0).ints("tags", 1, 2, 3).build();
+        Labels b = Labels.builder().reals("embedding", 1, 1).ints("tags", 2, 3, 4).build();
+        double cosine = Math.sqrt(0.5);
+        double jaccard = 2.0 / 4.0;
+        assertEquals((cosine + jaccard) / 2, known(SCHEMA.compare(a, b)), 1e-12);
+    }
+
+    @Test
+    void cosineWithDifferentLengthsIsUnknownOrThrowsWhenStrict() {
+        Labels a = Labels.builder().reals("embedding", 1, 0).build();
+        Labels b = Labels.builder().reals("embedding", 1, 0, 0).build();
+        assertFalse(SCHEMA.compare(a, b).isKnown());
+
+        LabelSchema strict = LabelSchema.builder().realArray("embedding", ArrayMatch.COSINE)
+                .options(LabelOption.BLANK_IS_UNKNOWN, LabelOption.STRICT_INPUT).build();
+        assertThrows(IllegalArgumentException.class, () -> strict.compare(a, b));
+    }
+
+    @Test
+    void nanIsUnknownOrThrowsWhenStrict() {
+        Labels nan = Labels.builder().real("width", Double.NaN).build();
+        assertFalse(SCHEMA.compare(nan, width(1.0)).isKnown());
+        LabelSchema strict = LabelSchema.builder().real("width", Tolerance.absolute(0.1))
+                .options(LabelOption.STRICT_INPUT).build();
+        assertThrows(IllegalArgumentException.class, () -> strict.compare(nan, width(1.0)));
+    }
+
+    @Test
+    void anyContradictingKeyMakesTheWholeResultZero() {
+        Labels a = Labels.builder().text("name", "Sygnalizator").integer("floor", 1).build();
+        Labels b = Labels.builder().text("name", "Sygnalizator").integer("floor", 2).build();
+        assertEquals(0.0, known(SCHEMA.compare(a, b)));
+    }
+
+    @Test
+    void missingKeysGiveNoEvidence() {
+        assertFalse(SCHEMA.compare(Labels.empty(), name("Sygnalizator")).isKnown());
+    }
+
+    @Test
+    void aValueOfTheWrongTypeIsAProgrammingError() {
+        Labels wrong = Labels.builder().integer("name", 7).build();
+        assertThrows(IllegalArgumentException.class, () -> SCHEMA.compare(wrong, name("x")));
+    }
+
+    @Test
+    void weightsChangeTheMean() {
+        LabelSchema schema = LabelSchema.builder()
+                .text("name", TextMatch.PREFIX, 3.0)
+                .real("width", Tolerance.absolute(0.1), 1.0)
+                .build();
+        Labels a = Labels.builder().text("name", "Sygnalizator").real("width", 1.0).build();
+        Labels b = Labels.builder().text("name", "Sygnalizator").real("width", 1.05).build();
+        assertEquals((3 * 1.0 + 1 * 0.75) / 4, known(schema.compare(a, b)), 1e-12);
+    }
+
+    @Test
+    void invalidSchemasAreRejected() {
+        assertThrows(IllegalArgumentException.class,
+                () -> LabelSchema.builder().text("name", TextMatch.EXACT).integer("name"));
+        assertThrows(IllegalArgumentException.class,
+                () -> LabelSchema.builder().text("name", TextMatch.EXACT, 0.0));
+        assertThrows(IllegalArgumentException.class, () -> Tolerance.absolute(0.0));
+    }
+
+    @Test
+    void theSchemaDrivesAMerge() {
+        record Box(String id, Labels labels) {}
+        Box a = new Box("a", name("Sygnalizator"));
+        Box b = new Box("b", name("sygnalizator"));
+        Box c = new Box("c", name(""));
+        Graph<Box, String> first = Graph.directed(Set.of(a), List.of());
+        Graph<Box, String> second = Graph.directed(Set.of(b, c), List.of());
+
+        EvolutionResult<Box, String> result = EvolutionaryGraphMerger.mergeGraphs(
+                List.of(first, second), SCHEMA.vertices(Box::labels), SimilarityFunction.unknown(),
+                EvolutionConfig.builder().randomSeed(1).build());
+
+        assertEquals(2, result.bestPlan().vertexGroups().size(), "a and b merge, the blank c stays alone");
+    }
+
+    private static Labels name(String value) {
+        return Labels.builder().text("name", value).build();
+    }
+
+    private static Labels width(double value) {
+        return Labels.builder().real("width", value).build();
+    }
+
+    private static double known(Similarity similarity) {
+        return similarity.knownValue();
+    }
+}
