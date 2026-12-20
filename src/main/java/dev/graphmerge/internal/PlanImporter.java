@@ -30,9 +30,7 @@ public final class PlanImporter<V, E> {
                 OptionalInt index = model.findVertex(member);
                 if (index.isPresent()) present.add(index.getAsInt());
             }
-            for (int i = 1; i < present.size(); i++) {
-                operators.tryMergeVertices(state, present.getFirst(), present.get(i));
-            }
+            operators.tryMergeAllVertices(state, present);
         }
 
         for (EdgeGroup<V, E> group : previous.edgeGroups()) {
@@ -41,9 +39,7 @@ public final class PlanImporter<V, E> {
                 OptionalInt index = model.findEdge(member);
                 if (index.isPresent()) present.add(index.getAsInt());
             }
-            for (int i = 1; i < present.size(); i++) {
-                operators.tryMergeEdges(state, present.getFirst(), present.get(i));
-            }
+            operators.tryMergeAllEdges(state, present);
         }
         return state;
     }

@@ -132,4 +132,17 @@ class ReadmeExampleTest {
             assertTrue(threeCycles.await(30, TimeUnit.SECONDS));
         }
     }
+
+    // --- README: safeguards ------------------------------------------------------------------
+
+    @Test
+    void safeguardsExampleBuildsTheRecommendedConfig() {
+        EvolutionConfig config = EvolutionConfig.builder()
+                .safeguards(MergeSafeguards.RECOMMENDED)
+                .minLinkEvidence(0.5)
+                .build();
+
+        org.junit.jupiter.api.Assertions.assertTrue(config.has(MergeSafeguard.REQUIRE_VERTEX_EVIDENCE));
+        org.junit.jupiter.api.Assertions.assertEquals(0.5, config.minLinkEvidence());
+    }
 }
