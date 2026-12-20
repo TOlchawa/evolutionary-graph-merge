@@ -104,7 +104,9 @@ public final class Similarities<V, E> {
 
         private static boolean same(Similarity a, Similarity b) {
             if (a.isKnown() != b.isKnown()) return false;
-            return !a.isKnown() || Math.abs(a.knownValue() - b.knownValue()) <= 1.0e-12;
+            // Exact: any tolerance would let 0.0 vs 5e-13 pass, though only 0 vetoes a merge, and
+            // 0.5 vs 0.5000000000005 sit on both sides of the evidence threshold.
+            return !a.isKnown() || a.knownValue() == b.knownValue();
         }
 
         private Similarity get(T first, T second) {

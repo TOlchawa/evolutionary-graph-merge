@@ -41,6 +41,17 @@ class SimilarityContractTest {
     }
 
     @Test
+    void checkSymmetryComparesExactlyAtTheVetoAndThresholdBoundaries() {
+        for (double[] pair : new double[][] {{0.0, 5e-13}, {0.5, 0.5000000000005}}) {
+            SimilarityFunction<VertexRef<String>> almost =
+                    (a, b) -> Similarity.known(a.graphIndex() < b.graphIndex() ? pair[0] : pair[1]);
+            assertThrows(IllegalStateException.class, () -> merge(
+                    TWO, almost, SimilarityFunction.unknown(), Set.of(MergeSafeguard.CHECK_SYMMETRY)),
+                    pair[0] + " vs " + pair[1]);
+        }
+    }
+
+    @Test
     void aSymmetricFunctionPassesTheCheck() {
         EvolutionResult<String, String> result = merge(TWO, (a, b) -> Similarity.known(0.9),
                 SimilarityFunction.unknown(), Set.of(MergeSafeguard.CHECK_SYMMETRY));
