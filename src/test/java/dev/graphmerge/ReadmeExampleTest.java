@@ -50,6 +50,8 @@ class ReadmeExampleTest {
 
         // a1+b1 and a2+b2 merged, b3 alone
         assertEquals(3, plan.vertexGroups().size());
+        assertEquals(1.5, result.bestFitness().total(), 1e-9);
+        assertEquals(3, plan.edgeGroups().size());   // unknown edge similarity: edges stay separate
         Graph<String, String> merged = plan.toGraph(
                 group -> String.join("+", group.members().stream().map(VertexRef::vertex).toList()),
                 group -> "e" + group.members().getFirst().edge().id());
@@ -94,6 +96,17 @@ class ReadmeExampleTest {
         assertEquals(3, second.bestPlan().vertexGroups().size());
     }
 
+    @Test
+    void emptySnapshotNeedsFullConstructor() {
+        GraphMergeSnapshot<String, String> empty = new GraphMergeSnapshot<>(
+                0, Directedness.UNDIRECTED, List.of(),
+                SimilarityFunction.unknown(), SimilarityFunction.unknown());
+        assertEquals(0, empty.graphs().size());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> GraphMergeSnapshot.<String, String>of(
+                        List.of(), SimilarityFunction.unknown(), SimilarityFunction.unknown()));
+    }
+
     // --- README: continuous mode ------------------------------------------------------------
     @Test
     void continuousExample() throws Exception {
@@ -102,7 +115,8 @@ class ReadmeExampleTest {
         CountDownLatch threeCycles = new CountDownLatch(3);
 
         try (ContinuousGraphMerger<String, String> merger = new ContinuousGraphMerger<>(
-                () -> GraphMergeSnapshot.of(
+                () -> new GraphMergeSnapshot<>(
+                        0, Directedness.UNDIRECTED,
                         List.of(robotA, robotB),
                         ReadmeExampleTest::vertexSimilarity,
                         SimilarityFunction.unknown()),

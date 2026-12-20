@@ -173,6 +173,13 @@ Co robi `improve`:
 2. ocenia ten plan przy **aktualnych** funkcjach podobieństwa i używa go jako punktu startu ewolucji;
 3. zwraca wynik zastępujący plan bazowy tylko wtedy, gdy jest od niego **ściśle lepszy**.
 
+**Ważne: pozycja grafu na liście to jego tożsamość.** Plan zapamiętuje elementy jako
+`VertexRef(graphIndex, wartość)` i `EdgeRef(graphIndex, krawędź)`. Jeśli usuniesz graf ze środka listy
+albo zmienisz kolejność, indeksy się przesuną i stare grupy zostaną zgubione albo, gdy lokalne
+identyfikatory się powtarzają, przypisane do niewłaściwego źródła. Dlatego każde źródło (np. robot)
+powinno zawsze zajmować tę samą pozycję; brakujące źródło zastąp pustym grafem. Jeśli kolejność
+musi się zmienić, zacznij od nowa (`mergeGraphs` albo nowy `ContinuousGraphMerger`).
+
 Dzięki temu wynik jest stabilny (grupy nie „skaczą” bez powodu) i szybciej dochodzi do dobrego
 rozwiązania. Pamiętaj, że fitness obliczony dla różnych danych wejściowych nie jest wprost
 porównywalny; gwarancja „nie gorzej” dotyczy planu bazowego ocenionego na tych samych danych.
@@ -188,7 +195,9 @@ ulepsza poprzedni najlepszy plan i publikuje wynik.
 
 ```java
 try (ContinuousGraphMerger<String, String> merger = new ContinuousGraphMerger<>(
-        () -> GraphMergeSnapshot.of(currentGraphs(), vertexSimilarity, edgeSimilarity),
+        () -> new GraphMergeSnapshot<>(
+                revision(), Directedness.UNDIRECTED,   // pełny konstruktor działa też dla 0 grafów
+                currentGraphs(), vertexSimilarity, edgeSimilarity),
         update -> System.out.printf("cycle %d, fitness %.3f%n",
                 update.cycle(), update.bestFitness().total()),
         EvolutionConfig.builder().maxGenerations(20).build(),
@@ -201,7 +210,11 @@ try (ContinuousGraphMerger<String, String> merger = new ContinuousGraphMerger<>(
 
 - Dostawca migawek może w każdym cyklu zwrócić inne grafy, inną ich liczbę i nowe funkcje
   podobieństwa. W obrębie jednego cyklu dane są stałe.
-- Dla 0 lub 1 grafu wynik jest trywialny i algorytm się nie uruchamia.
+- Dla 0 lub 1 grafu wynik jest trywialny i algorytm się nie uruchamia. `GraphMergeSnapshot.of(...)`
+  odczytuje kierunkowość z pierwszego grafu, więc dla pustej listy rzuca wyjątek; jeśli lista może
+  być pusta, użyj pełnego konstruktora, jak wyżej.
+- Obowiązuje ta sama zasada co przy `improve`: każde źródło musi zachować swoją pozycję na liście
+  grafów między cyklami.
 - Listener jest wywoływany synchronicznie, więc wolny listener spowalnia cykle (to celowe
   ograniczenie tempa). Ostatni wynik jest też dostępny przez `latestUpdate()`.
 - Krótkie cykle (`maxGenerations` rzędu dziesiątek) sprawdzają się lepiej niż długie, bo wynik
