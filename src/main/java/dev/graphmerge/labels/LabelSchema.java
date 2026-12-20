@@ -217,24 +217,27 @@ public final class LabelSchema {
                 double scaleA = maxAbs(a);
                 double scaleB = maxAbs(b);
                 if (scaleA == 0.0 || scaleB == 0.0) yield OptionalDouble.empty();
-                // Compensated (Neumaier) summation of the dot product: for [1, 1e-8, -1] and
-                // [1, 1e-8, 1] a naive sum gives 1 + 1e-16 - 1 = 0, a false veto.
-                double dot = 0.0;
-                double lost = 0.0;
+                // The sign of the dot product decides between contradiction (0) and evidence, so it
+                // is computed exactly: every double converts to BigDecimal without loss. Rounded
+                // sums get it wrong both ways ([1, 2, 3]·[1, -2, 1] is 0 but sums to 1.8e-17;
+                // [1e9, 1e9+1]·[1e9, -1e9+1] is 1 but sums to 0). The norms are sums of squares,
+                // which cannot cancel, so doubles are accurate enough for them.
+                java.math.BigDecimal exact = java.math.BigDecimal.ZERO;
                 double normA = 0.0;
                 double normB = 0.0;
                 for (int i = 0; i < a.length; i++) {
+                    exact = exact.add(new java.math.BigDecimal(a[i]).multiply(new java.math.BigDecimal(b[i])));
                     double x = a[i] / scaleA;
                     double y = b[i] / scaleB;
-                    double term = x * y;
-                    double sum = dot + term;
-                    lost += Math.abs(dot) >= Math.abs(term) ? (dot - sum) + term : (term - sum) + dot;
-                    dot = sum;
                     normA += x * x;
                     normB += y * y;
                 }
-                dot += lost;
-                yield OptionalDouble.of(Math.max(0.0, Math.min(1.0, dot / (Math.sqrt(normA) * Math.sqrt(normB)))));
+                if (exact.signum() <= 0) yield OptionalDouble.of(0.0);
+                double dot = exact.divide(new java.math.BigDecimal(scaleA).multiply(new java.math.BigDecimal(scaleB)),
+                        java.math.MathContext.DECIMAL64).doubleValue();
+                double cosine = dot / (Math.sqrt(normA) * Math.sqrt(normB));
+                // A positive dot product stays positive evidence, however small.
+                yield OptionalDouble.of(Math.min(1.0, Math.max(Double.MIN_VALUE, cosine)));
             }
         };
     }

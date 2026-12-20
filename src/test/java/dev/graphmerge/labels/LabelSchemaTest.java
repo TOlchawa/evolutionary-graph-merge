@@ -241,6 +241,22 @@ class LabelSchemaTest {
         assertTrue(score > 0.0, "naive summation gives exactly 0, a false veto: " + score);
     }
 
+    @Test
+    void anOrthogonalPairIsAContradictionEvenWhenRoundingSaysOtherwise() {
+        Labels a = Labels.builder().reals("embedding", 1, 2, 3).text("name", "Robot").build();
+        Labels b = Labels.builder().reals("embedding", 1, -2, 1).text("name", "Robot").build();
+        assertEquals(0.0, known(SCHEMA.compare(a, b)), "dot product is exactly 0, so it vetoes");
+    }
+
+    @Test
+    void anIntegerDotProductOfOneIsPositiveEvidence() {
+        LabelSchema schema = LabelSchema.builder().intArray("v", ArrayMatch.COSINE).build();
+        Labels a = Labels.builder().ints("v", 1_000_000_000, 1_000_000_001).build();
+        Labels b = Labels.builder().ints("v", 1_000_000_000, -999_999_999).build();
+        double score = known(schema.compare(a, b));
+        assertTrue(score > 0.0 && score < 1e-15, "dot product is exactly 1: " + score);
+    }
+
     private static Labels name(String value) {
         return Labels.builder().text("name", value).build();
     }
