@@ -257,6 +257,17 @@ class LabelSchemaTest {
         assertTrue(score > 0.0 && score < 1e-15, "dot product is exactly 1: " + score);
     }
 
+    @Test
+    void aMeanOfTinyPositiveScoresIsNotAVeto() {
+        LabelSchema schema = LabelSchema.builder()
+                .realArray("a", ArrayMatch.COSINE).realArray("b", ArrayMatch.COSINE, 0.5)
+                .realArray("c", ArrayMatch.COSINE, 0.5).build();
+        Labels x = Labels.builder().reals("a", 1, Double.MIN_VALUE).reals("b", 1, Double.MIN_VALUE)
+                .reals("c", 1, Double.MIN_VALUE).build();
+        Labels y = Labels.builder().reals("a", 0, 1).reals("b", 0, 1).reals("c", 0, 1).build();
+        assertTrue(known(schema.compare(x, y)) > 0.0, "no key contradicted");
+    }
+
     private static Labels name(String value) {
         return Labels.builder().text("name", value).build();
     }

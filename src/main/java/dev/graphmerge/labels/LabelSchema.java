@@ -99,7 +99,8 @@ public final class LabelSchema {
             weighted += weight * contribution[1];
             weights += weight;
         }
-        return Similarity.known(Math.min(1.0, weighted / weights));
+        // Contradictions returned above; positive scores must not underflow into a veto.
+        return Similarity.known(Math.min(1.0, Math.max(Double.MIN_VALUE, weighted / weights)));
     }
 
     private Rule ruleFor(String key, LabelValue a, LabelValue b) {
